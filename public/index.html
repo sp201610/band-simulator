@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%B8%3C/text%3E%3C/svg%3E">
+<title>乐队编曲器 · Band Studio</title>
+<script>
+  /* 在首屏绘制前应用已保存的主题，避免闪烁（FOUC） */
+  (function(){try{var t=localStorage.getItem('band_theme');if(t!=='light'&&t!=='dark'&&t!=='system')t='dark';
+    document.documentElement.dataset.theme=t;}catch(e){document.documentElement.dataset.theme='dark';}})();
+</script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">🎚️ 乐队编曲器<small>BAND STUDIO · 多轨合成 · WEB AUDIO + 后端</small></div>
+    <div class="spacer"></div>
+    <div class="hint" id="statusHint">点击乐器或格子即可发声 🔊</div>
+    <div class="seg" id="themeSeg" role="group" aria-label="主题切换" title="主题：亮 / 暗 / 跟随系统">
+      <button type="button" data-theme-val="light">☀ 亮</button>
+      <button type="button" data-theme-val="dark">🌙 暗</button>
+      <button type="button" data-theme-val="system">🖥 系统</button>
+    </div>
+    <button class="btn sm" id="sfBtn" title="音色采样加载状态">🎵 音色</button>
+    <button class="btn sm" id="helpBtn" title="快捷键与手势速查（按 ? 键）">❓ 帮助</button>
+  </header>
+
+  <div id="sfPanel" class="sf-panel hidden">
+    <div class="sf-head">🎵 音色加载状态</div>
+    <div id="sfList"></div>
+    <div class="sf-foot">
+      <button class="btn sm" id="sfLoadAll">⬇ 全部加载</button>
+      <span class="hint" style="margin:0">🟢=可发声。首次需点页面任意处激活音频后才会解码就绪。</span>
+    </div>
+  </div>
+
+  <div id="galleryModal" class="modal-overlay hidden">
+    <div class="modal" style="max-width:520px;text-align:left">
+      <h3>📚 作品库</h3>
+      <p class="modal-sub">载入 / 重命名 / 删除云端作品。作品名不可重复。</p>
+      <div id="galleryList" class="gal-list"></div>
+      <div class="modal-actions"><button class="btn" id="galleryClose">关闭</button></div>
+    </div>
+  </div>
+
+  <div id="helpModal" class="modal-overlay hidden">
+    <div class="modal" style="max-width:560px;text-align:left">
+      <h3>⌨️ 快捷键 & 手势速查</h3>
+      <div class="help-grid">
+        <b>播放</b><span>空格 播放/暂停 · 点顶部刻度栏跳转播放位置</span>
+        <b>撤销/重做</b><span>Ctrl/⌘+Z 撤销 · Ctrl/⌘+Shift+Z（或 Ctrl+Y）重做</span>
+        <b>保存</b><span>Ctrl/⌘+S 保存到云端</span>
+        <b>放/删音符</b><span>点空白放音符 · 右键或长按删除 · 拖右缘调时长</span>
+        <b>移动音符</b><span>拖动音符移位/改音高（改音高会试听）· 选中后方向键微调 · Shift+↑↓ 调力度</span>
+        <b>力度</b><span>音符上滚轮微调 · 框选后菜单 ▁弱/▇强 批量调</span>
+        <b>选择</b><span>单击选中 · Shift+单击 加/减选 · 双击选同音高整行 · 空白右键拖动=框选</span>
+        <b>复制/粘贴</b><span>框选后菜单 📋复制 · Ctrl+V 或空白右键单击粘贴</span>
+        <b>鼓组</b><span>在鼓格上按住拖动=连续画/擦</span>
+        <b>弹奏</b><span>切到某乐器后，键盘 A W S E D F T G Y H U J K 当琴键试听</span>
+        <b>循环</b><span>设 A / 设 B 圈定区间，🔁 循环在区间内反复播放</span>
+        <b>缩放</b><span>🔍± 横向缩放卷帘</span>
+      </div>
+      <div class="modal-actions"><button class="btn sm" id="helpReplayOnboard">🎯 新手引导</button><button class="btn" id="helpClose">知道了</button></div>
+    </div>
+  </div>
+
+  <!-- 吸顶播放条：往下滚编鼓/卷帘时也能随时控播放 -->
+  <div id="stickyBar" class="sticky-bar">
+    <button class="btn sm js-restart" id="restartBtn" title="从头开始播放（光标归零）">⏮</button>
+    <button class="btn sm play js-playbtn" id="playBtn" title="播放 / 暂停（空格）">▶ 播放</button>
+    <button class="btn sm stop js-stop" id="stopBtn" title="停止并回到开头">⏹</button>
+    <span class="sticky-field" title="速度 BPM">♩<button class="btn xs" id="bpmDown" title="减速">−</button><b id="bpmValSticky">104</b><button class="btn xs" id="bpmUp" title="加速">＋</button></span>
+    <span class="sticky-field" title="播放位置（小节.步）">📍<b id="stickyPos">1.1</b></span>
+    <span id="beatDot" class="beat-dot" title="节拍指示（播放时随拍闪烁）"></span>
+    <span class="meter" title="输出电平（防爆音）：黄=偏响、红=接近满格已被主限制器压住"><span id="meterBar" class="meter-bar"></span></span>
+    <div class="spacer"></div>
+    <button class="btn sm js-follow" id="followBtn" title="播放时卷帘自动横向滚动跟随光标">🎯 跟踪光标 开</button>
+    <button class="btn sm" id="metroBtn" title="节拍器">🥁 节拍器 关</button>
+    <button class="btn sm" id="trackPanelBtn" title="轨道总览：看哪些轨有内容、静音/独奏、快速切换">🎛 轨道</button>
+  </div>
+
+  <!-- 首屏空作品引导卡（仅空工程时出现） -->
+  <div id="emptyCard" class="empty-card hidden">
+    <div>
+      <div class="ec-title">🎵 空白工程 · 快速开始</div>
+      <div class="ec-sub">选个方式起步，或直接到下方「鼓组 / 乐器卷帘」里编辑</div>
+    </div>
+    <div class="ec-actions">
+      <button class="btn sm primary" id="ecDemo" title="载入并播放一段流行小样">▶ 试听示例</button>
+      <button class="btn sm" id="ecRandom" title="随机鼓点 + 贝斯 + 五声旋律，直接播放">🎲 随机来一段</button>
+      <button class="btn sm" id="ecDrums" title="随机来一段鼓点并播放">🥁 来点鼓</button>
+      <button class="ec-close" id="ecClose" title="关闭（不再出现）">✕</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row" style="align-items:center;flex-wrap:wrap">
+      <div class="ctrl">
+        <label>速度 BPM <b id="bpmVal">104</b></label>
+        <input type="range" id="bpm" min="50" max="200" value="104">
+      </div>
+      <div class="ctrl">
+        <label>摇摆 Swing <b id="swingVal">8%</b></label>
+        <input type="range" id="swing" min="0" max="60" value="8">
+      </div>
+      <div class="ctrl">
+        <label>总音量 <b id="volVal">80</b></label>
+        <input type="range" id="vol" min="0" max="100" value="80">
+      </div>
+      <div class="spacer"></div>
+      <button class="btn sm" id="undoBtn" title="撤销（Ctrl/⌘+Z）">↩ 撤销</button>
+      <button class="btn sm" id="redoBtn" title="重做（Ctrl/⌘+Shift+Z）">↪ 重做</button>
+      <button class="btn sm" id="historyBtn" title="操作历史：查看每一步、点击跳回任意状态">🕐 历史</button>
+    </div>
+    <div class="row utility-row" style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;align-items:center;flex-wrap:wrap">
+      <span class="tag">作品</span>
+      <button class="btn sm" id="cloudUpdate" title="用当前内容覆盖更新已保存的这首作品">💾 覆盖保存</button>
+      <button class="btn sm primary" id="cloudSave" title="以新名字另存为一首新作品">☁️ 另存为</button>
+      <button class="btn sm" id="copyLink" title="复制作品分享链接">🔗 链接</button>
+      <button class="btn sm" id="loadGallery" title="打开云端作品库">📚 作品库</button>
+      <details class="file-menu">
+        <summary class="btn sm" title="下载 / 打开本地 .band、导入导出 MIDI / MusicXML">📁 文件 ▾</summary>
+        <div class="file-pop">
+          <button class="btn sm" id="downloadFile">⬇ 下载谱子(.band)</button>
+          <button class="btn sm" id="openFile">📂 打开本地谱子</button>
+          <input type="file" id="fileInput" accept=".band,.json,application/json" class="hidden">
+          <button class="btn sm" id="exportMidi">🎼 导出 MIDI(.mid)</button>
+          <button class="btn sm" id="importMidi">🎹 导入 MIDI</button>
+          <input type="file" id="midiInput" accept=".mid,.midi,audio/midi" class="hidden">
+          <button class="btn sm" id="exportMusicXML">🎼 导出 MusicXML(.musicxml)</button>
+          <span class="hint">.band=完整工程；MIDI=与其它软件互通；MusicXML=导入 MuseScore 生成五线谱。</span>
+        </div>
+      </details>
+      <span class="v-sep"></span>
+      <span class="tag">音频</span>
+      <button class="btn sm" id="recBtn" title="实时录音频（含你的即兴弹奏），停止后可试听下载">🔴 录制</button>
+      <span id="recTime" class="rec-time hidden">● 00:00</span>
+      <button class="btn sm" id="mp3Btn" title="离线渲染整首导出 WAV 无损 / MP3 小体积">🎧 导出音频</button>
+      <span class="v-sep"></span>
+      <span class="tag" title="开后播放，用电脑键盘 A W S E D F T G Y H U J K 或 MIDI 键盘弹奏，实时录进当前乐器轨">键盘录音</span>
+      <button class="btn sm" id="noteRecBtn" title="开后播放，用电脑键盘或 MIDI 键盘弹奏，实时录进当前乐器轨（跟着播放头走）">🎹 关</button>
+      <label class="auto-item" title="录入时把音符起点对齐到 1/16 步"><input type="checkbox" id="recQuantize" checked> 量化</label>
+      <span id="midiStatus" class="hint" style="margin:0">MIDI：检测中…</span>
+      <div class="spacer"></div>
+      <div id="recResult" class="rec-result hidden">
+        <audio id="recAudio" controls></audio>
+        <a id="recDownload" class="btn sm" download="我的作品.webm">⬇ 下载</a>
+      </div>
+      <button class="btn sm danger" id="clearAll" title="清空所有轨道的内容">🗑 清空</button>
+    </div>
+
+    <details class="more-settings">
+      <summary>⚙️ 更多设置 — 混响 / 延音 · 曲子长度 · 缩放 · 循环 A/B · 音阶高亮</summary>
+      <div class="row" style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;align-items:center;flex-wrap:wrap">
+        <div class="ctrl">
+          <label>混响 <b id="reverbVal">22</b></label>
+          <input type="range" id="reverb" min="0" max="60" value="22" title="空间混响湿声量">
+        </div>
+        <div class="ctrl">
+          <label>延音 <b id="delayVal">12</b></label>
+          <input type="range" id="delay" min="0" max="60" value="12" title="回声/延迟湿声量">
+        </div>
+        <span class="v-sep"></span>
+        <span class="tag">拍号</span>
+        <select id="tsSel" class="posnum" style="width:auto" title="节拍（每小节几拍 / 以几分音符为一拍）">
+          <option value="4/4">4/4</option>
+          <option value="3/4">3/4</option>
+          <option value="2/4">2/4</option>
+          <option value="5/4">5/4</option>
+          <option value="6/8">6/8</option>
+          <option value="7/8">7/8</option>
+          <option value="9/8">9/8</option>
+          <option value="12/8">12/8</option>
+          <option value="6/4">6/4</option>
+          <option value="3/8">3/8</option>
+        </select>
+        <span class="help" data-tip="改拍号会重算每小节的步数（4/4=16步，3/4=12步，6/8=12步，7/8=14步…），卷帘和鼓格会跟着变。建议编曲前先定好；改拍号后超出新小节长度的内容会被裁掉。">?</span>
+        <span class="v-sep"></span>
+        <span class="tag">曲子长度</span>
+        <button class="btn sm" id="barMinus">−</button>
+        <b id="barLabel" style="min-width:110px;text-align:center;color:var(--accent)">1 小节 · 16 步</b>
+        <button class="btn sm" id="barPlus" title="最多 256 小节">＋ 加一小节</button>
+        <span class="v-sep"></span>
+        <span class="tag">缩放</span>
+        <button class="btn sm" id="zoomOut" title="缩小卷帘（横向）">🔍−</button>
+        <b id="zoomLabel" style="min-width:52px;text-align:center;color:var(--accent)">100%</b>
+        <button class="btn sm" id="zoomIn" title="放大卷帘（横向）">🔍＋</button>
+      </div>
+      <div class="row" style="margin-top:12px;border-top:1px dashed var(--line);padding-top:12px;align-items:center;flex-wrap:wrap">
+        <span class="tag">循环区间</span>
+        <button class="btn sm" id="loopSetA" title="把当前播放位置设为循环起点 A">设 A（起）</button>
+        <button class="btn sm" id="loopSetB" title="把当前播放位置设为循环终点 B">设 B（终）</button>
+        <button class="btn sm" id="loopToggle" title="开关循环播放">🔁 循环</button>
+        <button class="btn sm" id="loopClear">✕ 清除</button>
+        <b id="loopLabel" style="color:var(--accent)">未设定</b>
+        <span class="v-sep"></span>
+        <span class="tag">音阶高亮</span>
+        <label class="poslab">根音 <select id="scaleRoot" class="posnum" style="width:auto"></select></label>
+        <label class="poslab">音阶
+          <select id="scaleType" class="posnum" style="width:auto">
+            <option value="major">大调</option>
+            <option value="minor">自然小调</option>
+            <option value="majpenta">大调五声(宫)</option>
+            <option value="minpenta">小调五声(羽)</option>
+          </select>
+        </label>
+        <button class="btn sm" id="scaleToggle" title="开启后卷帘里调内音正常、调外音变暗，编旋律不易跑调">🎼 高亮 关</button>
+      </div>
+    </details>
+    <details class="adv-tools">
+      <summary>🧰 批量编辑工具（区域复制 · 轨→轨复制 · 移调）— 单轨复制/粘贴/移动直接在卷帘里右键拖动框选</summary>
+    <div class="row" style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;align-items:center">
+      <span class="tag">区域复制</span>
+      <label class="poslab">复制第 <input type="number" min="1" value="1" class="posnum" id="cpFrom"> </label>
+      <label class="poslab">– <input type="number" min="1" value="1" class="posnum" id="cpTo"> 小节</label>
+      <label class="poslab">→ 粘到第 <input type="number" min="1" value="2" class="posnum" id="cpDest"> 小节起</label>
+      <span class="tag">轨道</span>
+      <select id="cpTracks" multiple class="hidden"></select>
+      <div class="cp-tracks">
+        <button type="button" class="cp-trigger" id="cpTrigger"><span id="cpTriggerText">全部轨道</span><span class="cp-caret">▾</span></button>
+        <div class="cp-pop" id="cpPop" hidden>
+          <div class="cp-list" id="cpList"></div>
+        </div>
+      </div>
+      <button class="btn sm" id="cpSelAll">全选</button>
+      <button class="btn sm" id="cpSelDrums">仅鼓组</button>
+      <button class="btn sm" id="cpSelMel">仅乐器</button>
+      <button class="btn sm" id="cpSelNone">清空</button>
+      <button class="btn sm" id="cpDo">📋 复制乐谱</button>
+      <span class="hint" style="margin:0">把<b>选定轨道</b>（可多选）的选定小节范围整体复制到目标位置（会覆盖目标范围原有内容；目标超出现有长度时自动加长）</span>
+    </div>
+    <div class="row" style="margin-top:12px;border-top:1px dashed var(--line);padding-top:12px;align-items:center">
+      <span class="tag">轨→轨复制</span>
+      <label class="poslab">复制第 <input type="number" min="1" value="1" class="posnum" id="t2tFrom"> </label>
+      <label class="poslab">– <input type="number" min="1" value="1" class="posnum" id="t2tTo"> 小节</label>
+      <span class="poslab">从
+        <span class="cp-tracks">
+          <select id="t2tSrc" class="hidden"></select>
+          <button type="button" class="cp-trigger" id="t2tSrcTrigger"><span id="t2tSrcText">选择源轨</span><span class="cp-caret">▾</span></button>
+          <div class="cp-pop" id="t2tSrcPop" hidden><div class="cp-list" id="t2tSrcList"></div></div>
+        </span>
+      </span>
+      <span class="poslab">→ 到
+        <span class="cp-tracks">
+          <select id="t2tDst" class="hidden"></select>
+          <button type="button" class="cp-trigger" id="t2tDstTrigger"><span id="t2tDstText">选择目标轨</span><span class="cp-caret">▾</span></button>
+          <div class="cp-pop" id="t2tDstPop" hidden><div class="cp-list" id="t2tDstList"></div></div>
+        </span>
+      </span>
+      <label class="poslab">→ 粘到第 <input type="number" min="1" value="2" class="posnum" id="t2tDest"> 小节起</label>
+      <button class="btn sm" id="t2tDo">📋 轨→轨复制</button>
+      <span class="hint" style="margin:0">把<b>源轨</b>的选定小节复制到<b>目标轨</b>（仅限同类型：鼓组↔鼓组、乐器↔乐器；覆盖目标轨对应区间，超长自动加长）</span>
+    </div>
+    <div class="row" style="margin-top:12px;border-top:1px dashed var(--line);padding-top:12px;align-items:center">
+      <span class="tag">音高偏移</span>
+      <span class="poslab">轨
+        <span class="cp-tracks">
+          <select id="tpTrack" class="hidden"></select>
+          <button type="button" class="cp-trigger" id="tpTrackTrigger"><span id="tpTrackText">选择轨</span><span class="cp-caret">▾</span></button>
+          <div class="cp-pop" id="tpTrackPop" hidden><div class="cp-list" id="tpTrackList"></div></div>
+        </span>
+      </span>
+      <label class="poslab">第 <input type="number" min="1" value="1" class="posnum" id="tpFrom"> </label>
+      <label class="poslab">– <input type="number" min="1" value="1" class="posnum" id="tpTo"> 小节</label>
+      <span class="poslab">偏移量</span>
+      <div class="seg" id="tpAmtSeg" role="group" aria-label="偏移量">
+        <button type="button" data-amt="1" class="on">半音</button>
+        <button type="button" data-amt="2">1音</button>
+        <button type="button" data-amt="12">八度</button>
+      </div>
+      <button class="btn sm" id="tpDown">▼ 降</button>
+      <button class="btn sm" id="tpUp">▲ 升</button>
+      <span class="hint" style="margin:0">把<b>选中乐器轨</b>的选定小节整体升 / 降 半音、1音 或 八度（超出该轨音域的音会自动按八度夹回区间内）</span>
+    </div>
+    <div class="row" style="margin-top:12px;border-top:1px dashed var(--line);padding-top:12px;align-items:center">
+      <span class="tag">自动鼓点</span>
+      <span class="poslab">每
+        <div class="seg" id="fillEverySeg" role="group" aria-label="加花间隔">
+          <button type="button" data-every="4" class="on">4 小节</button>
+          <button type="button" data-every="8">8 小节</button>
+        </div>
+      </span>
+      <button class="btn sm" id="genFill">🥁 生成过门加花</button>
+      <span class="hint" style="margin:0">在每段结尾的最后一小节自动铺一段军鼓/嗵鼓滚奏，并在下一段开头落 crash</span>
+    </div>
+    <div class="row" style="margin-top:12px;border-top:1px dashed var(--line);padding-top:12px;align-items:center">
+      <span class="tag">自动 Solo</span>
+      <span class="poslab">乐器
+        <select id="soloTrack" class="posnum" style="width:auto"></select>
+      </span>
+      <span class="poslab">调式
+        <div class="seg" id="soloModeSeg" role="group" aria-label="五声调式">
+          <button type="button" data-mode="gong" class="on">宫（大调）</button>
+          <button type="button" data-mode="yu">羽（小调）</button>
+        </div>
+      </span>
+      <button class="btn sm" id="genSolo">🎷 生成 Solo</button>
+      <button class="btn sm" id="genSoloAgain">🎲 换一条</button>
+      <span class="hint" style="margin:0">按<b>主音</b>推五声音阶，在该轨生成带留白与强弱的旋律（会整轨替换）；主音取自混音台设的「主音」轨或贝斯首音</span>
+    </div>
+    </details>
+  </div>
+
+  <!-- work actions (cloud) 已上移到传输面板：导出 WAV 之下、曲子长度之上 -->
+
+  <!-- 段落 / 歌曲编排 已并入下方「🎼 段落」Tab，不再常驻顶部 -->
+
+  <div class="tabs" id="tabsL1" role="tablist" aria-label="乐器种类 / 鼓组 / 混音台 / 段落">
+    <button class="tab" data-l1="overview" role="tab">🎼 总览</button>
+    <button class="tab active" data-l1="drums" role="tab">🥁 鼓组</button>
+    <!-- 各乐器【种类】一级 Tab 由 JS(GROUPS) 动态插入到此处与「混音台」之间 -->
+    <button class="tab" data-l1="mix" role="tab">🎚️ 混音台</button>
+    <button class="tab" data-l1="chord" role="tab">🎵 和弦</button>
+    <button class="tab" data-l1="song" role="tab">🎼 段落</button>
+  </div>
+  <div class="subtabs hidden" id="tabsL2" role="tablist" aria-label="当前种类下的乐器"><!-- 当前种类下的乐器二级按钮，JS 生成 --></div>
+
+  <!-- CHORD：和弦进行轨 + 一键伴奏 -->
+  <section id="tab-chord" class="panel hidden">
+    <h3>和弦进行 · 一键伴奏 <span class="help" data-tip="给每小节填一个和弦（C、Am、G7、Fmaj7、Dsus4…），再点「生成伴奏」——贝斯自动走根音、钢琴铺和声、吉他扫弦、还能让某乐器跟着琶音。写歌起手最快的方式。会覆盖所选轨在本段的内容。">?</span></h3>
+    <p class="song-intro">给每小节填一个和弦，点「生成伴奏」让贝斯 / 钢琴 / 吉他 / 琶音<b>自动跟随和弦</b>。不知道填啥？直接点下面的<b>常用进行</b>一键铺满。</p>
+    <div class="song-step">
+      <div class="song-step-head"><span class="song-step-no">①</span> 填和弦（每小节一个）</div>
+      <div class="row" style="align-items:center;flex-wrap:wrap">
+        <span class="tag">常用进行</span>
+        <div id="chordPresets" class="chord-presets"></div>
+        <span class="v-sep"></span>
+        <span class="tag">调内和弦</span>
+        <div id="chordDiatonic" class="chord-presets"></div>
+        <span class="help" data-tip="按顶部「音阶高亮」设的根音 / 大小调列出调内和弦。点一下把它填进当前聚焦（点过）的小节；没聚焦则填第一个空小节。">?</span>
+        <button class="btn sm danger" id="chordClear" title="清空所有小节的和弦">✕ 清空和弦</button>
+      </div>
+      <div id="chordLane" class="chord-lane"></div>
+    </div>
+    <div class="song-step">
+      <div class="song-step-head"><span class="song-step-no">②</span> 生成伴奏</div>
+      <div class="row" style="align-items:center;flex-wrap:wrap">
+        <label class="auto-item"><input type="checkbox" id="genBass" checked> 🎸 贝斯（根音）</label>
+        <label class="auto-item"><input type="checkbox" id="genPiano" checked> 🎹 钢琴（铺底）</label>
+        <label class="auto-item"><input type="checkbox" id="genGuitar"> 🎸 吉他（扫弦）</label>
+        <label class="auto-item"><input type="checkbox" id="genArp"> 🎵 琶音 →
+          <select id="arpTrackSel" class="posnum" style="width:auto"></select>
+          <select id="arpDirSel" class="posnum" style="width:auto"><option value="up">上行</option><option value="down">下行</option><option value="updown">上下行</option></select>
+        </label>
+        <button class="btn primary" id="genAccompany">🎹 生成伴奏</button>
+        <span class="help" data-tip="会用生成结果覆盖所选轨在本段的全部内容（贝斯 / 钢琴 / 吉他 / 所选琶音轨）；不勾的轨不动。可 Ctrl+Z 撤销。">?</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- OVERVIEW：多轨时间线总览 -->
+  <section id="tab-overview" class="panel hidden">
+    <h3>总览 · 多轨时间线 <span class="help" data-tip="整首歌一眼看全：每条轨一行，横轴是时间（当前段落）。点【轨道名】进它的详细卷帘 / 鼓格编辑；点【时间线】任意处把播放光标移到那里（再按空格从这播）；🔇/🎧 静音·独奏。只显示有内容的轨。">?</span></h3>
+    <div id="overviewWrap" class="ov-wrap"></div>
+    <div class="hint" id="overviewEmpty" style="display:none">还没有内容 —— 到「🥁 鼓组」或各乐器里编几个音符 / 鼓点，这里就会显示整首歌的多轨总览。</div>
+  </section>
+
+  <!-- DRUMS -->
+  <section id="tab-drums" class="panel">
+    <h3>鼓组 · 低音大鼓 / 小军鼓 / 嗵鼓 / 吊镲 / 踩镲 <span class="help" data-tip="点亮格子触发对应鼓件（含闭镲/开镲/叮叮镲/边击/鼓棒/拍手）；格子越亮=力度越大，在格子上滚轮可调力度，按住拖动可连续画/擦。开镲会被下一记踩镲自动掐断。下方节奏预设只改鼓组、不影响旋律。点顶部刻度栏某一步可移动播放光标。">?</span></h3>
+    <div id="drumArea"></div>
+    <div class="row" style="margin-top:12px;gap:8px">
+      <span class="tag">节奏预设：</span>
+      <button class="btn sm" data-dpreset="rock">🎸 摇滚</button>
+      <button class="btn sm" data-dpreset="funk">🕺 放克</button>
+      <button class="btn sm" data-dpreset="pop">✨ 流行</button>
+      <button class="btn sm" data-dpreset="hiphop">🎧 嘻哈</button>
+      <button class="btn sm" data-dpreset="latin">💃 拉丁</button>
+      <button class="btn sm" data-dpreset="disco">💿 迪斯科</button>
+      <button class="btn sm" data-dpreset="jazz">🎷 爵士</button>
+      <button class="btn sm" data-dpreset="reggae">🌴 雷鬼</button>
+      <button class="btn sm" data-dpreset="march">🥁 进行曲</button>
+      <button class="btn sm" data-dpreset="ballad">🌙 抒情</button>
+      <button class="btn sm danger" id="clearDrums">清空鼓</button>
+    </div>
+  </section>
+
+  <!-- MELODIC ROLLS -->
+  <!-- 各乐器卷帘 section 由 JS(INSTRUMENTS) 动态插入到「鼓组」与「混音台」之间 -->
+
+  <!-- MIXER -->
+  <section id="tab-mix" class="panel hidden">
+    <h3>混音台 · 每条轨道独立音量 / 静音 / 独奏 <span class="help" data-tip="🎚️ 音量 0–150%；🔇 静音；🎧 独奏（可多开，有独奏时其余自动静默）。🎛️ 效果：展开可为该轨单独设声像、低切/高切滤波、混响/延迟发送（勾「独立」用本轨值，否则跟随全局）。全部随作品保存、应用于播放与导出。">?</span></h3>
+    <div id="rootCtl" class="root-ctl">
+      <span class="tag">主音（和弦根据）</span>
+      <select id="rootSel" class="slot-select"></select>
+      <button class="btn sm" id="genRootChords" title="根据主音每小节第1步/第9步的音，自动在伴奏吉他轨生成分解和弦：第1步 5·3·2·3，第9步 1·3·2·3，每音长2步、间隔2步">🎸 根据主音生成分解和弦</button>
+      <span class="help right" data-tip="选一条旋律轨作「主音」：每小节第1步的音字母决定用哪个和弦（A/D/E 取小三和弦），在伴奏吉他轨按 5·3·2·3 弹出；第9步同理按 1·3·2·3（每音长2步、间隔2步）。若所选和弦第5弦闷音则自动改 4·3·2·3。某步无音则顺延到同半小节后续奇步。">?</span>
+    </div>
+    <div id="autoCtl" class="root-ctl" style="flex-wrap:wrap">
+      <span class="tag">自动化</span>
+      <label class="auto-item"><input type="checkbox" id="tempoRampOn"> 🚀 速度渐变 → <input type="number" id="tempoEndBpm" class="posnum" min="20" max="300" value="104" style="width:58px"> BPM</label>
+      <label class="auto-item"><input type="checkbox" id="dynOn"> 📈 力度包络 起 <input type="number" id="dynStart" class="posnum" min="0" max="150" value="60" style="width:52px">% → 末 <input type="number" id="dynEnd" class="posnum" min="0" max="150" value="100" style="width:52px">%</label>
+      <span class="help right" data-tip="🚀 速度渐变：全曲从「速度 BPM」线性过渡到目标 BPM（渐快/渐慢）。📈 力度包络：全曲力度系数从起点过渡到末点（渐强/渐弱、段落强弱），作用于所有音符与鼓。两者随作品保存、也应用于导出。">?</span>
+    </div>
+    <div id="mixer"></div>
+  </section>
+
+  <!-- SONG：段落 / 歌曲编排（并入 Tab，做成"三步走"自解释界面） -->
+  <section id="tab-song" class="panel hidden">
+    <h3>段落 / 歌曲结构</h3>
+    <p class="song-intro">
+      一个「<b>段落</b>」= 一整段独立的鼓 + 旋律，比如 <b>主歌</b>、<b>副歌</b>、<b>间奏</b>。
+      把几个段落<b>按顺序排</b>起来，就能连奏成一首有结构的完整歌（主歌→副歌→主歌→副歌…）。
+      <br>只想做<b>单曲循环</b>？保持 1 个段落、用顶部的 ▶ 播放就行，这里可以不用管。
+      第一次用 → 点右边 <b style="color:var(--accent)">🎬 来个示例结构</b> 一键建好、直接听，照着就懂。
+    </p>
+
+    <div class="song-step">
+      <div class="song-step-head"><span class="song-step-no">①</span> 建立段落<span id="curSectionLabel" class="cur-sec"></span>
+        <button class="btn sm primary" id="secExample" style="margin-left:auto" title="一键建立 主歌/副歌/间奏 三段并排好顺序，直接能听——照着看就懂段落怎么用">🎬 来个示例结构</button>
+      </div>
+      <div class="row" style="align-items:center;flex-wrap:wrap">
+        <div id="sectionChips" class="section-chips"></div>
+        <button class="btn sm" id="secAdd" title="新建一个空段落">＋ 新段落</button>
+        <button class="btn sm" id="secDup" title="把当前段落连内容复制成新段落">⎘ 复制当前段</button>
+        <button class="btn sm" id="secRename" title="给当前段落改名（如 主歌/副歌/间奏）">✎ 改名</button>
+        <button class="btn sm danger" id="secDel" title="删除当前段落">🗑 删段</button>
+      </div>
+      <div class="song-tip">点<b>段落名</b> = 切到那段编辑（下方鼓组 / 卷帘会跟着变成那段的内容）；点段落名右边的 <b>＋编排</b> 把它加进下面第②步的播放顺序。</div>
+    </div>
+
+    <div class="song-step">
+      <div class="song-step-head"><span class="song-step-no">②</span> 排列播放顺序</div>
+      <div class="row" style="align-items:center;flex-wrap:wrap">
+        <div id="arrangeStrip" class="arrange-strip"></div>
+        <button class="btn sm" id="arrClear" title="清空整曲编排">✕ 清空顺序</button>
+      </div>
+      <div class="song-tip">在第①步每个段落点 <b>＋编排</b> 往这里加（可重复加，如 主歌·主歌·副歌）；用 <b>◀ ▶</b> 调序、<b>✕</b> 移除。</div>
+    </div>
+
+    <div class="song-step">
+      <div class="song-step-head"><span class="song-step-no">③</span> 播放整曲</div>
+      <div class="row" style="align-items:center;flex-wrap:wrap">
+        <button class="btn play" id="playSongBtn" title="按上面第②步的顺序把各段连起来播放">▶ 播放全曲</button>
+        <button class="btn sm" id="songLoopBtn" title="整曲循环播放">🔁 整曲循环 关</button>
+        <span class="song-tip" style="margin:0">顶部的 ▶ 只播<b>当前这一段</b>；这里的「▶ 播放全曲」才按顺序<b>连奏整首</b>。导出 / 分享也会带上整个结构。</span>
+      </div>
+    </div>
+  </section>
+
+  <footer>Web Audio 纯合成音源 · Node/Express 后端存储 · 打开音箱或耳机效果更佳 🎧</footer>
+
+  <!-- 轨道总览侧栏（从右侧滑入，看哪些轨有内容 / 静音·独奏 / 快速切换） -->
+  <aside id="trackPanel" class="track-panel hidden" aria-label="轨道总览">
+    <div class="tp-head">🎛 轨道总览 <span class="tp-hint">点名称跳到该轨</span><button class="tp-close" id="trackPanelClose" title="关闭" aria-label="关闭">✕</button></div>
+    <div id="trackPanelList" class="tp-list"></div>
+  </aside>
+
+  <!-- 操作历史面板（从左侧滑入） -->
+  <aside id="historyPanel" class="track-panel left hidden" aria-label="操作历史">
+    <div class="tp-head">🕐 操作历史 <span class="tp-hint">点任意步回到那时</span><button class="tp-close" id="historyClose" title="关闭">✕</button></div>
+    <div id="historyList" class="tp-list hist-list"></div>
+  </aside>
+
+  <!-- 首屏三步引导（coach-mark） -->
+  <div id="onboard" class="onboard hidden">
+    <div id="obRing" class="ob-ring"></div>
+    <div id="obBubble" class="ob-bubble">
+      <div class="ob-step"></div>
+      <div class="ob-title"></div>
+      <div class="ob-text"></div>
+      <div class="ob-actions">
+        <button class="ob-skip" id="obSkip">跳过引导</button>
+        <button class="btn sm primary" id="obNext">下一步</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 导出确认弹窗（重命名后再下载） -->
+<div id="exportModal" class="modal-overlay hidden">
+  <div class="modal">
+    <h3>导出音频</h3>
+    <p class="modal-sub">给作品起个名字，确认后离线渲染整首并下载。</p>
+    <input type="text" id="exportName" class="modal-input" maxlength="60" placeholder="我的乐队作品">
+    <div class="row" style="gap:10px;margin:10px 0;align-items:center">
+      <span class="tag">格式</span>
+      <div class="seg" id="exportFmtSeg" role="group" aria-label="导出格式">
+        <button type="button" data-fmt="wav" class="on">WAV 无损</button>
+        <button type="button" data-fmt="mp3">MP3 小体积</button>
+      </div>
+      <span id="exportKbpsWrap" class="hidden" style="gap:6px;align-items:center">
+        <span class="tag">码率</span>
+        <div class="seg" id="exportKbpsSeg" role="group" aria-label="MP3 码率">
+          <button type="button" data-kbps="128">128k</button>
+          <button type="button" data-kbps="192" class="on">192k</button>
+          <button type="button" data-kbps="256">256k</button>
+        </div>
+      </span>
+    </div>
+    <label class="auto-item" id="exportWholeWrap" style="margin:2px 0 6px"><input type="checkbox" id="exportWhole"> 🎼 导出整曲（按「歌曲编排」把各段连奏）</label>
+    <div class="modal-ext">将导出为 <b id="exportExtName">我的乐队作品.wav</b><span id="exportFmtNote">（无损 WAV，体积较大）</span></div>
+    <div class="modal-actions">
+      <button class="btn sm" id="exportCancel">取消</button>
+      <button class="btn" id="exportConfirm">🎧 确认导出</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<div id="srLive" class="sr-only" role="status" aria-live="polite"></div>
+
+<script src="lame.min.js"></script>
+<!-- 真实乐器采样（MusyngKite）按需懒加载：不再首屏同步下载 ~16MB。
+     用户切到某乐器 Tab / 播放含该乐器的作品 / 试听音符时，才动态加载对应 soundfonts/*-mp3.js，
+     加载完成前该乐器自动回退到合成音色，加载后无缝切换为真实采样。 -->
+<script src="audio-engine.js"></script>
+<script src="sequencer.js"></script>
+<script src="transport.js"></script>
+<script src="controls.js"></script>
+<script src="export.js"></script>
+<script src="selection.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
